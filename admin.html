@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>知学·题库管理</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fb; color: #1f2733; }
+    header { background: #2f6bff; color: #fff; padding: 14px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    header h1 { font-size: 18px; margin: 0; }
+    .wrap { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 16px; }
+    @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } }
+    .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(20,40,80,.06); }
+    .list { max-height: 78vh; overflow: auto; }
+    .item { border: 1px solid #eef1f6; border-radius: 8px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
+    .item:hover { border-color: #2f6bff; }
+    .item.sel { border-color: #2f6bff; background: #f0f5ff; }
+    .item .q { font-size: 13px; line-height: 1.5; }
+    .item .meta { font-size: 11px; color: #8a93a6; margin-top: 4px; }
+    label { display: block; font-size: 12px; color: #5a6478; margin: 10px 0 4px; }
+    input, textarea, select { width: 100%; padding: 8px; border: 1px solid #d8dde8; border-radius: 8px; font-size: 14px; font-family: inherit; }
+    textarea { min-height: 64px; resize: vertical; }
+    .row { display: flex; gap: 10px; }
+    .row > div { flex: 1; }
+    .opt { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+    .opt input.key { width: 48px; flex: none; }
+    .opt input.answer { width: 48px; flex: none; }
+    button { border: none; border-radius: 8px; padding: 9px 14px; font-size: 14px; cursor: pointer; }
+    .btn-primary { background: #2f6bff; color: #fff; }
+    .btn-ghost { background: #eef1f6; color: #334; }
+    .btn-danger { background: #ffe9e9; color: #d33; }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+    .tag { display: inline-block; background: #eef1f6; border-radius: 6px; padding: 1px 7px; font-size: 11px; margin-right: 4px; }
+    .kp-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 130px; overflow: auto; }
+    .kp { border: 1px solid #d8dde8; border-radius: 14px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+    .kp.on { background: #2f6bff; color: #fff; border-color: #2f6bff; }
+    .msg { font-size: 12px; margin-left: auto; }
+    .ok { color: #2a9d57; } .err { color: #d33; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📚 知学·题库管理</h1>
+    <input id="token" placeholder="管理 token（默认 zhixue-admin-dev）" style="max-width:280px;color:#222" />
+    <span id="status" class="msg"></span>
+  </header>
+
+  <div class="wrap">
+    <!-- 左：题目列表 -->
+    <div class="card list">
+      <div class="toolbar">
+        <select id="filterSubject" style="max-width:150px"><option value="">全部科目</option></select>
+        <button class="btn-ghost" id="reloadBtn">↻ 文件重载</button>
+        <button class="btn-primary" id="newBtn">+ 新增</button>
+      </div>
+      <div id="items"></div>
+    </div>
+
+    <!-- 右：编辑表单 -->
+    <div class="card">
+      <div class="toolbar">
+        <strong id="formTitle">编辑题目</strong>
+        <span id="formMsg" class="msg"></span>
+        <button class="btn-primary" id="saveBtn" style="margin-left:auto">保存</button>
+        <button class="btn-danger" id="delBtn">删除</button>
+      </div>
+
+      <input type="hidden" id="qid" />
+      <div class="row">
+        <div>
+          <label>科目</label>
+          <select id="subjectId"></select>
+        </div>
+        <div>
+          <label>题型</label>
+          <select id="type">
+            <option value="choice">选择题</option>
+            <option value="fill">填空题</option>
+            <option value="short">简答题</option>
+          </select>
+        </div>
+        <div>
+          <label>难度 (1-5)</label>
+          <input id="difficulty" type="number" min="1" max="5" value="3" />
+        </div>
+      </div>
+
+      <label>题干</label>
+      <textarea id="stem"></textarea>
+
+      <div id="optionsBox">
+        <label>选项（选择题）</label>
+        <div id="options"></div>
+        <label>正确答案（选择题填 A/B/C/D）</label>
+        <input id="choiceAnswer" placeholder="A" />
+      </div>
+
+      <div id="textAnswerBox" class="hidden">
+        <label>参考答案</label>
+        <textarea id="textAnswer"></textarea>
+      </div>
+
+      <label>解析</label>
+      <textarea id="analysis"></textarea>
+
+      <label>易错提示</label>
+      <textarea id="errorProne"></textarea>
+
+      <label>关联知识点（按科目筛选）</label>
+      <div class="kp-list" id="kpList"></div>
+    </div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const API = location.origin + '/api';
+let TOKEN = localStorage.getItem('zxx_admin_token') || 'zhixue-admin-dev';
+let META = { subjects: [], knowledgePoints: [] };
+let selectedId = null;
+
+$('token').value = TOKEN;
+$('token').addEventListener('change', () => { TOKEN = $('token').value.trim(); localStorage.setItem('zxx_admin_token', TOKEN); });
+
+function authHeaders() {
+  return { 'Content-Type': 'application/json', 'x-admin-token': TOKEN };
+}
+function qp() { return '?token=' + encodeURIComponent(TOKEN); }
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign(authHeaders(), opts.headers || {});
+  const res = await fetch(API + path + qp(), opts);
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.message || ('HTTP ' + res.status));
+  return j;
+}
+
+function setStatus(msg, ok) { const s = $('status'); s.textContent = msg; s.className = 'msg ' + (ok ? 'ok' : 'err'); }
+
+async function loadMeta() {
+  const j = await api('/admin/meta', { method: 'GET' });
+  META = j.data;
+  const ss = $('subjectId'); ss.innerHTML = META.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+  const fs = $('filterSubject');
+  fs.innerHTML = '<option value="">全部科目</option>' + META.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+}
+
+async function loadList() {
+  const subj = $('filterSubject').value;
+  const j = await api('/admin/questions' + (subj ? ('?subjectId=' + subj) : ''), { method: 'GET' });
+  const items = $('items');
+  items.innerHTML = j.data.questions.map(q => `
+    <div class="item ${q.id === selectedId ? 'sel' : ''}" data-id="${q.id}">
+      <div class="q">${escapeHtml(q.stem)}</div>
+      <div class="meta"><span class="tag">${q.type === 'choice' ? '选择' : q.type === 'fill' ? '填空' : '简答'}</span> 难度${q.difficulty} · ${q.kpIds.length}个知识点</div>
+    </div>`).join('');
+  items.querySelectorAll('.item').forEach(el => el.onclick = () => openQuestion(el.dataset.id));
+}
+
+function escapeHtml(s) { return (s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+
+function renderOptions(opts) {
+  const box = $('options');
+  const keys = ['A', 'B', 'C', 'D'];
+  box.innerHTML = keys.map((k, i) => {
+    const o = (opts || []).find(x => x.key === k) || {};
+    return `<div class="opt"><input class="key" value="${k}" disabled /><input class="text" data-key="${k}" value="${escapeHtml(o.text || '')}" placeholder="选项内容" /></div>`;
+  }).join('');
+}
+function readOptions() {
+  return ['A', 'B', 'C', 'D'].map(k => ({ key: k, text: $(`options`).querySelector(`[data-key="${k}"]`).value.trim() })).filter(o => o.text);
+}
+
+async function openQuestion(id) {
+  selectedId = id;
+  const j = await api('/admin/questions', { method: 'GET' });
+  const q = j.data.questions.find(x => x.id === id);
+  if (!q) return;
+  $('qid').value = q.id; $('formTitle').textContent = '编辑：' + q.id;
+  $('subjectId').value = q.subjectId; $('type').value = q.type;
+  $('difficulty').value = q.difficulty; $('stem').value = q.stem;
+  $('analysis').value = q.analysis || ''; $('errorProne').value = q.errorProne || '';
+  if (q.type === 'choice') {
+    renderOptions(q.options); $('choiceAnswer').value = q.answer || '';
+    $('optionsBox').classList.remove('hidden'); $('textAnswerBox').classList.add('hidden');
+  } else {
+    $('textAnswer').value = q.answer || '';
+    $('optionsBox').classList.add('hidden'); $('textAnswerBox').classList.remove('hidden');
+  }
+  renderKp(q.subjectId, q.kpIds);
+  $('delBtn').style.display = '';
+  await loadList();
+}
+
+function renderKp(subjectId, selected) {
+  const list = $('kpList');
+  const kps = META.knowledgePoints.filter(k => k.subjectId === subjectId);
+  list.innerHTML = kps.map(k => `<span class="kp ${selected.includes(k.id) ? 'on' : ''}" data-id="${k.id}">${k.title}</span>`).join('');
+  list.querySelectorAll('.kp').forEach(el => el.onclick = () => el.classList.toggle('on'));
+}
+function readKp() { return [...$('kpList').querySelectorAll('.kp.on')].map(el => el.dataset.id); }
+
+$('subjectId').addEventListener('change', () => renderKp($('subjectId').value, []));
+$('type').addEventListener('change', () => {
+  const isChoice = $('type').value === 'choice';
+  $('optionsBox').classList.toggle('hidden', !isChoice);
+  $('textAnswerBox').classList.toggle('hidden', isChoice);
+});
+
+function collect() {
+  const type = $('type').value;
+  const body = {
+    subjectId: $('subjectId').value,
+    type,
+    difficulty: parseInt($('difficulty').value, 10) || 3,
+    stem: $('stem').value.trim(),
+    analysis: $('analysis').value.trim(),
+    errorProne: $('errorProne').value.trim(),
+    kpIds: readKp(),
+  };
+  if (type === 'choice') { body.options = readOptions(); body.answer = $('choiceAnswer').value.trim().toUpperCase(); }
+  else { body.answer = $('textAnswer').value.trim(); }
+  return body;
+}
+
+$('saveBtn').onclick = async () => {
+  try {
+    const body = collect();
+    const id = $('qid').value;
+    if (id) {
+      await api('/admin/questions/' + id, { method: 'PUT', body: JSON.stringify(body) });
+    } else {
+      const r = await api('/admin/questions', { method: 'POST', body: JSON.stringify(body) });
+      $('qid').value = r.data.question.id;
+    }
+    $('formMsg').textContent = '已保存 ✓'; $('formMsg').className = 'msg ok';
+    await loadList();
+  } catch (e) { $('formMsg').textContent = e.message; $('formMsg').className = 'msg err'; }
+};
+
+$('delBtn').onclick = async () => {
+  const id = $('qid').value; if (!id) return;
+  if (!confirm('确认删除 ' + id + ' ?')) return;
+  try { await api('/admin/questions/' + id, { method: 'DELETE' }); selectedId = null; $('qid').value = ''; $('formTitle').textContent = '编辑题目'; await loadList(); }
+  catch (e) { alert(e.message); }
+};
+
+$('newBtn').onclick = () => {
+  selectedId = null; $('qid').value = ''; $('formTitle').textContent = '新增题目';
+  $('subjectId').value = META.subjects[0]?.id || ''; $('type').value = 'choice';
+  $('difficulty').value = 3; $('stem').value = ''; $('analysis').value = ''; $('errorProne').value = '';
+  renderOptions([]); $('choiceAnswer').value = ''; $('optionsBox').classList.remove('hidden'); $('textAnswerBox').classList.add('hidden');
+  renderKp($('subjectId').value, []); $('delBtn').style.display = 'none';
+  loadList();
+};
+
+$('reloadBtn').onclick = async () => {
+  try { const r = await api('/admin/questions/reload', { method: 'POST' }); setStatus('已从文件重载，共 ' + r.data.count + ' 题', true); await loadList(); }
+  catch (e) { setStatus(e.message, false); }
+};
+
+$('filterSubject').addEventListener('change', loadList);
+
+(async () => {
+  try { await loadMeta(); await loadList(); setStatus('已连接', true); }
+  catch (e) { setStatus(e.message, false); }
+})();
+</script>
+</body>
+</html>
